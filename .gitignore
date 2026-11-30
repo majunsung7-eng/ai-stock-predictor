@@ -1,0 +1,4 @@
+.streamlit/secrets.toml
+fund_*.json
+news_cache_*
+__pycache__/

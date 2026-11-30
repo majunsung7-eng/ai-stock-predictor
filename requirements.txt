@@ -6,3 +6,4 @@ numpy
 matplotlib
 altair>=5
 threadpoolctl
+lxml

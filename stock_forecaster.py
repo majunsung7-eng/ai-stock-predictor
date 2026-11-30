@@ -470,7 +470,7 @@ def save_chart(df, fc, name, path):
     plt.close(fig)
 
 
-def forecast_all(X, dfk, horizons, progress=print):
+def forecast_all(X, dfk, horizons, progress=print, step=MONTH):
     """기간별 검증 + 현재 예측. progress(문자열)로 진행 상황을 알림."""
     logc = np.log(dfk["Close"])
     scale_daily = X["vol_63"].clip(lower=0.005)
@@ -484,7 +484,7 @@ def forecast_all(X, dfk, horizons, progress=print):
         target = logc.shift(-h) - logc
         scale = scale_daily * np.sqrt(h)
         progress(f"{label} 모델 검증 중… (특징 {X.shape[1]}개)")
-        pred, drift, lo80, hi80, z, w = walk_forward(X, target, scale, h)
+        pred, drift, lo80, hi80, z, w = walk_forward(X, target, scale, h, step=step)
         results[label] = evaluate(target, pred, drift, lo80, hi80, h)
         results[label]["w"] = w[1]
         fc[label] = (h, forecast_now(X, target, scale, z, h, w))
