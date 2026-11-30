@@ -491,6 +491,49 @@ def forecast_all(X, dfk, horizons, progress=print):
     return results, fc
 
 
+SHORT_MIN_DAYS = 40                                  # 신규 상장 모드 최소 거래일
+FULL_MIN_DAYS = MIN_TRAIN + TRADING_DAYS + MONTH     # 일반 ML 모드 최소 거래일
+
+
+def short_history_forecast(df, horizons, bench=None):
+    """상장 후 기간이 짧은 종목용: ML 학습 없이 변동성으로 '움직일 수 있는 범위'만 추정.
+
+    • 하루 변동성 = 최근 가중(EWMA) 변동성과 전체 기간 변동성의 평균
+    • 꼬리가 두꺼운 t-분포(자유도 4)로 큰 폭락·급등 가능성을 반영
+    • 방향(중앙값)은 '변화 없음'으로 둠 — 짧은 데이터로는 방향을 알 수 없기 때문
+    """
+    from scipy import stats
+    r = np.log(df["Close"]).diff().dropna()
+    if len(r) < SHORT_MIN_DAYS:
+        raise ValueError(f"거래일이 {len(r)}일뿐이라 범위도 추정하기 어려워요 (최소 {SHORT_MIN_DAYS}일).")
+    vol_recent = float(np.sqrt((r ** 2).ewm(alpha=0.06).mean().iloc[-1]))
+    vol_all = float(r.std())
+    vol = 0.5 * vol_recent + 0.5 * vol_all
+    nu = 4
+    probs = np.array([0.1, 0.25, 0.5, 0.75, 0.9])
+    z = stats.t.ppf(probs, nu) * np.sqrt((nu - 2) / nu)        # 분산 1로 맞춘 t-분포
+    fc = {}
+    for months in horizons:
+        h = months * MONTH
+        fc[f"{months}개월"] = (h, {"pred": 0.0, "q": z * vol * np.sqrt(h), "p_up": 0.5})
+    c = df["Close"]
+    info = {
+        "days": len(c), "first_date": c.index[0].date(), "first_close": float(c.iloc[0]),
+        "since_start": float(c.iloc[-1] / c.iloc[0] - 1),
+        "ret_1m": float(c.iloc[-1] / c.iloc[-min(22, len(c))] - 1),
+        "vol_annual": vol * np.sqrt(TRADING_DAYS),
+        "high": float(c.max()), "low": float(c.min()),
+    }
+    if bench is not None:
+        b = np.log(bench.reindex(c.index).ffill()).diff().dropna()
+        rr = r.reindex(b.index).dropna()
+        b = b.reindex(rr.index)
+        if len(rr) > 20 and b.var() > 0:
+            info["beta"] = float(rr.cov(b) / b.var())
+            info["bench_vol_annual"] = float(b.std() * np.sqrt(TRADING_DAYS))
+    return fc, info
+
+
 def prepare(ticker, df, ex, years, fund_key, use_events):
     X, core_cols, ctx = build_all(ticker, df, ex, years, fund_key, use_events)
     keep = X[core_cols].notna().all(axis=1)

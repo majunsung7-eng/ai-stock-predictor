@@ -22,8 +22,9 @@ st.set_page_config(page_title="AI 주가 예측", page_icon="📈", layout="wide
 DISCLAIMER = ("교육·연구용 도구입니다. 투자 조언이 아니며, 주가는 누구도 정확히 예측할 수 "
               "없습니다. 이 결과만 보고 매매하지 마세요.")
 EXAMPLES = {"애플 (AAPL)": "AAPL", "엔비디아 (NVDA)": "NVDA", "마이크로소프트 (MSFT)": "MSFT",
-            "테슬라 (TSLA)": "TSLA", "나스닥100 ETF (QQQ)": "QQQ",
+            "테슬라 (TSLA)": "TSLA", "SpaceX (SPCX)": "SPCX", "나스닥100 ETF (QQQ)": "QQQ",
             "삼성전자 (005930.KS)": "005930.KS", "SK하이닉스 (000660.KS)": "000660.KS",
+            "한국항공우주 (047810.KS)": "047810.KS", "현대로템 (064350.KS)": "064350.KS",
             "직접 입력": ""}
 
 
@@ -63,11 +64,15 @@ def load_prices(ticker, years, demo):
 def run_daily(ticker, years, model, news_key, compare, demo):
     with captured() as log:
         df, ex = load_prices(ticker, years, demo)
+        if len(df) < sp.TRADING_DAYS * 4:
+            raise RunError(f"거래 기록이 {len(df)}일뿐이라 내일 예측 모델을 학습·검증할 수 없어요(최소 약 4년). "
+                           "신규 상장 종목은 '몇 달 뒤 가격' 메뉴에서 움직일 수 있는 범위를 볼 수 있어요.")
         extras, ctx = (None, {}) if demo else sp.build_event_features(
             ticker, df, ex, years, news_key or None, 24)
         X, y, next_ret, latest = sp.build_dataset(df, extras)
         if len(X) < sp.TRADING_DAYS * 3:
-            raise RunError("데이터가 3년치보다 적어요. 기간을 늘려 보세요.")
+            raise RunError(f"거래 기록이 {len(df)}일뿐이라 내일 예측 모델을 검증할 수 없어요(최소 약 3년). "
+                           "신규 상장 종목은 '몇 달 뒤 가격' 메뉴에서 움직일 수 있는 범위를 볼 수 있어요.")
         probs = sp.walk_forward(X, y, model)
         res, equity = sp.evaluate(probs, y, next_ret, 0.5, 5)
         base = None
@@ -87,6 +92,8 @@ def run_daily(ticker, years, model, news_key, compare, demo):
 def run_forecast(ticker, years, horizons, fund_key, demo):
     with captured() as log:
         df, ex = load_prices(ticker, years, demo)
+        if len(df) < sf.FULL_MIN_DAYS:
+            return run_short(ticker, df, list(horizons), demo), log.getvalue()
         X, dfk, ctx = sf.prepare(ticker, df, ex, years, fund_key or None, use_events=not demo)
         results, fc = sf.forecast_all(X, dfk, list(horizons))
         if not results:
@@ -94,6 +101,19 @@ def run_forecast(ticker, years, horizons, fund_key, demo):
     return {"results": results, "fc": fc, "ctx": ctx, "n_feat": X.shape[1],
             "hist": dfk["Close"].iloc[-sp.TRADING_DAYS * 2:],
             "last_date": dfk.index[-1].date(), "price": float(dfk["Close"].iloc[-1])}, log.getvalue()
+
+
+def run_short(ticker, df, horizons, demo):
+    bench = None
+    if not demo:
+        suffix = ticker.rsplit(".", 1)[-1].upper() if "." in ticker else ""
+        try:
+            bench = sf.load_close(sf.BENCHMARK.get(suffix, "^GSPC"), 2)
+        except Exception:
+            bench = None
+    fc, info = sf.short_history_forecast(df, horizons, bench)
+    return {"mode": "short", "fc": fc, "info": info, "ctx": {},
+            "hist": df["Close"], "last_date": df.index[-1].date(), "price": float(df["Close"].iloc[-1])}
 
 
 # --------------------------------------------------------------------------
@@ -127,7 +147,37 @@ def fan_chart(out):
     return (b80 + b50 + line + mid).properties(height=420)
 
 
+def show_short(out, name):
+    info = out["info"]
+    st.subheader(f"{name} · 기준일 {out['last_date']} 종가 {money(out['price'])}")
+    st.warning(
+        f"**신규 상장 종목 모드** — 거래 기록이 {info['days']}일뿐이라 머신러닝 모델을 학습·검증할 수 "
+        "없어요(최소 약 4년 필요). 그래서 오를지 내릴지는 예측하지 않고, 최근 변동 폭을 기준으로 "
+        "**가격이 움직일 수 있는 범위**만 보여줘요. 이 범위는 과거 검증을 거치지 않았어요.")
+    cols = st.columns(len(out["fc"]))
+    for col, (label, (h, f)) in zip(cols, out["fc"].items()):
+        q = out["price"] * np.exp(f["q"])
+        col.metric(f"{label} 뒤 80% 범위", f"{money(q[0])} ~ {money(q[4])}")
+        col.caption(f"50% 범위 {money(q[1])} ~ {money(q[3])}  \n방향: 알 수 없음 (50:50으로 가정)")
+    st.altair_chart(fan_chart(out), width="stretch")
+    st.caption("가운데 선은 '현재 가격 유지'를 기준선으로 그린 것이지 예측이 아니에요. "
+               "기간이 길수록, 그리고 데이터가 짧을수록 실제 범위는 더 넓을 수 있어요.")
+    st.markdown("#### 상장 이후 움직임")
+    rows = [["상장 후 첫 기록", f"{info['first_date']} · {money(info['first_close'])}"],
+            ["첫 기록 대비", f"{info['since_start']:+.1%}"],
+            ["최근 1개월", f"{info['ret_1m']:+.1%}"],
+            ["최고가 / 최저가", f"{money(info['high'])} / {money(info['low'])}"],
+            ["연 환산 변동성", f"{info['vol_annual']:.0%}"]]
+    if "beta" in info:
+        rows.append(["시장 대비 민감도(베타)", f"{info['beta']:.2f} (시장이 1% 움직일 때 평균 {info['beta']:.1f}%)"])
+        rows.append(["시장 지수 변동성", f"{info['bench_vol_annual']:.0%}"])
+    st.dataframe(pd.DataFrame(rows, columns=["항목", "값"]), hide_index=True, width="stretch")
+    st.info("상장 후 1~2년이 지나 데이터가 쌓이면 일반 머신러닝 예측과 과거 검증을 쓸 수 있어요.")
+
+
 def show_forecast(out, name):
+    if out.get("mode") == "short":
+        return show_short(out, name)
     st.subheader(f"{name} · 기준일 {out['last_date']} 종가 {money(out['price'])}")
     cols = st.columns(len(out["fc"]))
     for col, (label, (h, f)) in zip(cols, out["fc"].items()):
