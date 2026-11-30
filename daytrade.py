@@ -113,6 +113,10 @@ def data_quality(df: pd.DataFrame, now: pd.Timestamp | None = None) -> dict:
     issues, step = [], interval_minutes(df)
     expected = (CLOSE_MIN - OPEN_MIN) // step
     per_day = df.groupby(df.index.date).size()
+    now = now or pd.Timestamp.now(tz=NY)
+    live = per_day.index[-1] == now.date() and now.hour * 60 + now.minute < CLOSE_MIN + 15
+    if live:  # 오늘 장이 아직 진행 중이면 봉이 적은 게 정상
+        per_day = per_day.iloc[:-1]
     short_days = per_day[per_day < expected * 0.95]
     # 반일장(13시 마감)은 정상이므로 따로 셈
     half = short_days[(short_days >= expected * 0.5) & (short_days <= expected * 0.6)]
@@ -124,7 +128,6 @@ def data_quality(df: pd.DataFrame, now: pd.Timestamp | None = None) -> dict:
     flat = int(((df["High"] == df["Low"]) & (df["Volume"] <= 0)).sum())
     missing = int((expected - per_day.clip(upper=expected)).sum())
     total = expected * len(per_day)
-    now = now or pd.Timestamp.now(tz=NY)
     age_h = (now - df.index[-1]).total_seconds() / 3600
 
     if len(per_day) < 10:
@@ -146,7 +149,7 @@ def data_quality(df: pd.DataFrame, now: pd.Timestamp | None = None) -> dict:
         "bars": int(len(df)), "expected_per_day": expected, "missing_bars": missing,
         "missing_pct": miss_pct, "half_days": int(len(half)), "zero_volume_bars": zero_v,
         "flat_bars": flat, "duplicates": dup, "bad_ohlc": bad,
-        "first": str(df.index[0]), "last": str(df.index[-1]), "last_age_hours": age_h,
+        "first": str(df.index[0]), "last": str(df.index[-1]), "last_age_hours": age_h, "live_today": bool(live),
     }
 
 
@@ -173,6 +176,9 @@ def relative_strength(tbl: pd.DataFrame, me: str, sector: str | None, market: st
         if not np.isnan(m):
             part.append(f"시장 대비 {a - m:+.1%}p")
         notes.append(", ".join(part))
+    if me == market:
+        notes.append("→ 시장 지수(ETF) 자체라 시장 대비 비교는 의미가 없어요")
+        return notes
     a, m = tbl.loc[me, "5일"], tbl.loc[market, "5일"] if market in tbl.index else np.nan
     s = tbl.loc[sector, "5일"] if sector and sector in tbl.index else np.nan
     if not np.isnan(m):

@@ -52,7 +52,8 @@ def candles(day: pd.DataFrame, hlines=None, marks=None, upto=None, height=360):
     d = day if upto is None else day.iloc[: upto + 1]
     v = dt.add_vwap(day).iloc[: len(d)]
     src = d.reset_index()
-    src["t"] = src[src.columns[0]]
+    # 뉴욕 시각 그대로 보이도록 시간대 정보를 떼어 냄 (안 그러면 브라우저가 한국 시각으로 바꿈)
+    src["t"] = pd.DatetimeIndex(src[src.columns[0]]).tz_convert(dt.NY).tz_localize(None)
     src["vwap"] = v.values
     src["up"] = src["Close"] >= src["Open"]
     base = alt.Chart(src).encode(x=alt.X("t:T", title=None, axis=alt.Axis(format="%H:%M")))
@@ -71,9 +72,10 @@ def candles(day: pd.DataFrame, hlines=None, marks=None, upto=None, height=360):
                       .encode(y="y:Q", x=alt.value(4), text="name:N"))
     if marks:
         m = pd.DataFrame(marks)
+        m["t"] = pd.DatetimeIndex(m["t"]).tz_convert(dt.NY).tz_localize(None)
         layers.append(alt.Chart(m).mark_point(shape="triangle-up", size=120, filled=True, color="#30a46c")
                       .encode(x="t:T", y="y:Q", tooltip=["label:N"]))
-    return alt.layer(*layers).properties(height=height)
+    return alt.layer(*layers).properties(height=height, title="뉴욕 시각")
 
 
 def r_curve(trades: pd.DataFrame):
@@ -182,6 +184,8 @@ def page_daytrade():
             st.warning(i)
         if q["half_days"]:
             st.caption(f"반일장 {q['half_days']}일은 정상으로 봤어요.")
+        if q["live_today"]:
+            st.caption("오늘 장이 진행 중이라 오늘 봉 수는 점검에서 뺐어요. 시각은 모두 뉴욕 기준이에요.")
 
         st.subheader("시장·섹터 대비 강도와 실적 일정")
         if demo:
