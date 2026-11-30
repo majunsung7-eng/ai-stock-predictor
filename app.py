@@ -17,6 +17,7 @@ import streamlit as st
 import stock_forecaster as sf
 import stock_predictor as sp
 import trade_tools as tt
+from dt_page import page_daytrade
 from toss_client import TossError, TossReadOnly, num, to_yahoo
 
 st.set_page_config(page_title="AI 주가 예측", page_icon="📈", layout="wide")
@@ -809,7 +810,7 @@ def page_batch(df):
 st.title("📈 AI 주가 예측")
 st.caption(DISCLAIMER)
 PAGES = {"📈 주가 예측": page_predict, "🎯 매매 시뮬레이터": page_simulator,
-         "🔎 종목 스캐너": page_scanner, "💼 내 토스 계좌": page_toss}
+         "🔎 종목 스캐너": page_scanner, "🧪 데이트레이딩 검증실": page_daytrade, "💼 내 토스 계좌": page_toss}
 with st.sidebar:
     page = st.radio("메뉴", list(PAGES), label_visibility="collapsed")
     st.divider()
