@@ -372,7 +372,8 @@ def trade_panel(df, name, key, avg_price=None):
     entry = c1.number_input("진입가", value=float(round(sug["entry"], nd)), format=fmt, step=step, key=f"{key}_e")
     target = c2.number_input("목표가 (익절)", value=float(round(sug["target"], nd)), format=fmt, step=step, key=f"{key}_t")
     stop = c3.number_input("손절가", value=float(round(sug["stop"], nd)), format=fmt, step=step, key=f"{key}_s")
-    days = c4.slider("보유 기간(거래일)", 5, 60, 20, key=f"{key}_d")
+    days = c4.slider("보유 기간(거래일)", 5, 126, 20, key=f"{key}_d",
+                     help="21일 ≈ 1개월, 63일 ≈ 3개월, 126일 ≈ 6개월")
     st.caption("처음 값은 자동 제안이에요: 손절 = 가까운 지지선 바로 아래(없으면 ATR×2), "
                "목표 = 가까운 저항선 또는 손익비 2:1. 직접 바꿔도 돼요.")
 
@@ -452,27 +453,35 @@ def page_predict():
             st.caption("한 종목에 30초~1분 걸려요.")
         go = st.button("예측 시작", type="primary", width="stretch")
 
-    if not go:
+    if go:
+        if not demo and not ticker:
+            st.error("종목 코드를 입력하세요.")
+            return
+        if mode.startswith("몇 달") and not horizons:
+            st.error("예측 기간을 하나 이상 고르세요.")
+            return
+        # 결과를 기억해 두면 아래 시뮬레이션 버튼을 눌러도 예측 결과가 사라지지 않아요
+        st.session_state["pred_req"] = (
+            mode, ticker, years, key, demo,
+            tuple(sorted(horizons)) if mode.startswith("몇 달") else (model, compare))
+    req = st.session_state.get("pred_req")
+    if not req:
         st.info("왼쪽에서 종목을 고르고 **예측 시작**을 누르세요.")
         st.markdown(
             "**몇 달 뒤 가격**: 1·3·6·12개월 뒤 예상 가격과 범위(50%·80%), 오를 확률을 보여주고, "
             "같은 방법이 과거에 얼마나 맞았는지 함께 검증해요.\n\n"
             "**내일 오를지 내릴지**: 다음 거래일의 상승 확률과 함께, 그 모델을 과거에 따라 했다면 "
-            "어땠을지 모의 투자 결과를 보여줘요.")
+            "어땠을지 모의 투자 결과를 보여줘요.\n\n"
+            "두 경우 모두 결과 아래에서 **목표가·손절가 1만 번 시뮬레이션**을 바로 이어서 돌릴 수 있어요.")
         return
+    mode, ticker, years, key, demo, extra = req
     name = "DEMO(가상)" if demo else ticker
-    if not demo and not ticker:
-        st.error("종목 코드를 입력하세요.")
-        return
     try:
         with st.spinner(f"{name} 데이터를 불러오고 모델을 검증하는 중… (몇 분 걸릴 수 있어요)"):
             if mode.startswith("몇 달"):
-                if not horizons:
-                    st.error("예측 기간을 하나 이상 고르세요.")
-                    return
-                out, log = run_forecast(ticker, years, tuple(sorted(horizons)), key, demo)
+                out, log = run_forecast(ticker, years, extra, key, demo)
             else:
-                out, log = run_daily(ticker, years, model, key, compare, demo)
+                out, log = run_daily(ticker, years, extra[0], key, extra[1], demo)
     except RunError as e:
         st.error(f"실행할 수 없어요: {e}")
         return
@@ -480,6 +489,24 @@ def page_predict():
         st.error(f"오류가 났어요: {type(e).__name__}: {e}")
         return
     show_forecast(out, name) if mode.startswith("몇 달") else show_daily(out, name)
+
+    # ---- 같은 종목으로 1만 번 시뮬레이션 --------------------------------------
+    st.divider()
+    st.markdown("### 🎲 같은 종목 1만 번 시뮬레이션 — 목표가·손절가 중 어디에 먼저 닿을까")
+    if mode.startswith("몇 달") and out.get("fc"):
+        tip = []
+        for label, (h, f) in out["fc"].items():
+            q = out["price"] * np.exp(f["q"])
+            tip.append(f"{label}: 50% 범위 {money(q[1])} ~ {money(q[3])} ({h}거래일)")
+        st.caption("목표가·손절가를 정할 때 위 예측 범위를 참고해 보세요 — " + " · ".join(tip))
+    try:
+        df_sim = sp.make_demo_data(n_days=years * 252) if demo else ohlc_cached(ticker)
+        if len(df_sim) < 60:
+            st.info("거래 기록이 60일보다 적어서 시뮬레이션을 하기 어려워요.")
+        else:
+            trade_panel(df_sim, name, key=f"pred_{name}")
+    except Exception as e:
+        st.error(f"시뮬레이션용 가격을 불러오지 못했어요: {e}")
     with st.expander("데이터 불러오기 기록"):
         st.code(log or "(기록 없음)")
 
