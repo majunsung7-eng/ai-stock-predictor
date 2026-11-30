@@ -1,0 +1,8 @@
+streamlit>=1.50
+yfinance>=0.2.50
+scikit-learn>=1.3
+pandas>=2.0
+numpy
+matplotlib
+altair>=5
+threadpoolctl
